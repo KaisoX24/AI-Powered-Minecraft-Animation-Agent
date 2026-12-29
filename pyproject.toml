@@ -1,0 +1,17 @@
+[project]
+name = "ai-powered-minecraft-animation-agent"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "KaisoX24", email = "acharjyapramit@gmail.com" }
+]
+requires-python = ">=3.15"
+dependencies = []
+
+[project.scripts]
+ai-powered-minecraft-animation-agent = "ai_powered_minecraft_animation_agent:main"
+
+[build-system]
+requires = ["uv_build>=0.12.16,<0.13.0"]
+build-backend = "uv_build"
