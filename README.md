@@ -55,20 +55,20 @@ The following decisions have been established for the initial implementation.
 
 | Component | Decision |
 |---|---|
-| Animation software | Mine-imator |
+| Animation software | Official Mine-imator (2.0+) |
 | MCP server language | Python |
 | MCP implementation | Official Python MCP SDK |
-| Application communication | TCP socket / application bridge |
+| Application communication | `.miproject` JSON engine + optional Win32 IPC (live reload / viewport capture) |
 | Agent framework | LangGraph |
 | LLM providers | Pluggable |
-| Initial application scope | Mine-imator only |
+| Initial application scope | Official Mine-imator only |
 
 ### Architectural reasoning
 
 - **Python:** Provides a suitable ecosystem for agent development, LLM integration and application orchestration.
-- **TCP socket:** Provides an external communication mechanism between our integration and the running animation application.
+- **`.miproject` JSON + Win32 IPC:** Official Mine-imator has no native scripting API or socket server, but its `.miproject` / `.miobject` / `.mimodel` files are plain-text JSON. Manipulating project files directly gives deterministic control over scenes, characters, cameras, lighting, and keyframes, while optional Win32 IPC (`WM_DROPFILES` / `PrintWindow`) enables live reloading and viewport inspection for thumbnails and animations.
 - **LangGraph:** Provides explicit control over agent state, execution flow, tool calls and iterative feedback.
-- **Mine-imator only:** Keeps the first implementation focused rather than introducing unnecessary multi-application abstractions.
+- **Official Mine-imator only:** Keeps the first implementation focused on unmodified official builds rather than maintaining a custom C++/GML fork.
 
 These decisions can be revisited if technical research reveals significant limitations.
 
@@ -115,20 +115,19 @@ Responsibilities:
 
 The MCP server should remain independent of the LLM provider and LangGraph implementation.
 
-### 4.3 Mine-imator Application Adapter
+### 4.3 Mine-imator Project & Desktop Adapter
 
-Responsible for communicating with Mine-imator through its local TCP socket / application bridge.
+Responsible for reading, validating, and writing official Mine-imator `.miproject` JSON files, with optional Windows desktop IPC for live feedback.
 
 Responsibilities:
 
-- Establish and maintain connections.
-- Send application commands.
-- Receive responses.
-- Handle request identification and timeouts.
-- Translate application responses into structured Python objects.
-- Handle disconnections and communication errors.
+- Parse and serialize `.miproject` / `.miobject` JSON schemas without corrupting unknown fields.
+- Manage atomic writes, schema validation, and timestamped backups/undo.
+- Discover local Mine-imator installation assets (`Data/Minecraft` blocks, items, characters, transitions).
+- Optionally stage/reload projects in a running official Mine-imator window (`WM_DROPFILES` / `recent.midata`).
+- Optionally capture the Direct3D viewport (`PrintWindow`) for visual inspection of thumbnails and framing.
 
-The adapter will isolate application-specific communication details from the MCP tool definitions.
+The adapter isolates `.miproject` schema details and OS-specific desktop IPC from the MCP tool definitions.
 
 ### 4.4 Animation Software
 
@@ -174,10 +173,10 @@ The project will initially target Mine-imator exclusively.
                    v
          MINE-IMATOR ADAPTER
                    |
-             TCP SOCKET
+        .miproject JSON + Win32 IPC
                    |
                    v
-              MINE-IMATOR
+         OFFICIAL MINE-IMATOR
                    |
           Scene Construction
           Animation
@@ -193,39 +192,33 @@ The architecture separates reasoning, tool execution and application communicati
 
 ### Phase 0 — Research and Technical Feasibility
 
-**Goal:** Understand Mine-imator and establish the exact communication mechanism.
+**Goal:** Document the official Mine-imator `.miproject` format and desktop integration mechanisms.
 
 Tasks:
 
-- [ ] Examine Mine-imator's architecture.
-- [ ] Examine Mine-imator Extended's MCP implementation.
-- [ ] Understand its TCP socket communication protocol.
-- [ ] Identify available application commands.
-- [ ] Investigate application startup and background execution.
-- [ ] Identify available scene and animation operations.
-- [ ] Investigate `.miproject` serialization.
-- [ ] Investigate compatibility and licensing restrictions.
-- [ ] Determine the exact protocol requirements for our adapter.
+- [x] Research existing Mine-imator MCP approaches (`Mine-imator-extended`, `.miproject` JSON engines, Win32 IPC).
+- [ ] Inspect real `.miproject` files from the local official Mine-imator installation (Format 34/46+ schema).
+- [ ] Map object types, timeline hierarchies, body-part naming, keyframe values, and transition names.
+- [ ] Inspect Mine-imator's `Data/Minecraft` asset catalog structure.
+- [ ] Test Win32 live-reload (`WM_DROPFILES` / `recent.midata`) and viewport capture (`PrintWindow`) on official Mine-imator.
+- [ ] Document coordinate conventions, camera framing math, and schema invariants.
 
-Deliverable: Technical feasibility report and documented communication protocol.
+Deliverable: Technical feasibility report and documented `.miproject` schema reference.
 
-### Phase 1 — Mine-imator Communication Layer
+### Phase 1 — Mine-imator `.miproject` Engine & Desktop Adapter
 
-**Goal:** Establish reliable external communication with Mine-imator using Python.
+**Goal:** Establish reliable, deterministic `.miproject` read/write and optional live-preview control in Python.
 
 Tasks:
 
-- [ ] Set up the Python project.
-- [ ] Implement TCP connection management.
-- [ ] Implement request/response handling.
-- [ ] Implement request ID management.
-- [ ] Handle communication failures and timeouts.
-- [ ] Implement basic status inspection.
-- [ ] Implement scene inspection.
-- [ ] Implement screenshot retrieval.
-- [ ] Validate connection recovery behaviour.
+- [ ] Set up the Python project and dependencies (`mcp`, `pydantic`, `pytest`).
+- [ ] Implement `.miproject` JSON parser, serializer, and unknown-field preservation.
+- [ ] Implement atomic writes, timestamped backups, and undo/rollback.
+- [ ] Implement project validation (orphaned parent links, invalid IDs, missing assets).
+- [ ] Implement asset discovery from the local Mine-imator `Data/Minecraft` directory.
+- [ ] Implement optional Windows live-reload and viewport screenshot capture.
 
-Deliverable: Standalone Python client capable of communicating with Mine-imator.
+Deliverable: Standalone Python library capable of safely creating, modifying, and validating `.miproject` scenes.
 
 ### Phase 2 — Custom Python MCP Server
 
@@ -263,10 +256,10 @@ Initial tool categories:
 - Configure interpolation.
 - Inspect animation state.
 
-**Output**
-- Capture screenshot.
-- Render preview.
-- Render final output.
+**Output & Thumbnails**
+- Capture viewport screenshot (for visual inspection).
+- Generate single-frame thumbnail scenes (character pose, lighting, camera framing).
+- Stage and open/reload project in official Mine-imator for final render.
 
 The initial implementation should expose only verified capabilities.
 
@@ -449,9 +442,10 @@ minecraft-animation-agent/
 │   │
 │   ├── mineimator/
 │   │   ├── adapter.py
-│   │   ├── connection.py
-│   │   ├── protocol.py
-│   │   └── models.py
+│   │   ├── project.py
+│   │   ├── schema.py
+│   │   ├── assets.py
+│   │   └── win32_ipc.py
 │   │
 │   └── config/
 │
@@ -475,15 +469,12 @@ This is an initial organizational proposal, not a requirement to create every mo
 
 | Risk | Investigation |
 |---|---|
-| Mine-imator API limitations | Inspect available interfaces |
-| TCP protocol limitations | Examine existing bridge |
-| Project format complexity | Examine project files |
-| Application compatibility | Test external communication |
-| Animation precision | Validate keyframe operations |
-| LLM planning errors | Introduce structured validation |
-| Long-running rendering | Implement execution tracking |
-| Version compatibility | Document supported versions |
-| Licensing restrictions | Review original and fork licenses |
+| `.miproject` schema undocumented / version drift | Inspect real projects from target Mine-imator version and preserve unknown fields |
+| Corrupting user projects on write | Use atomic writes, schema validation, and automatic backups |
+| No native headless render CLI | Generate/reload `.miproject` and use Win32 IPC or manual export in official Mine-imator |
+| Viewport capture / Win32 IPC fragility | Test `PrintWindow` / `WM_DROPFILES` against Direct3D 11 / Qt window; keep fallback to file-only mode |
+| Animation & pose precision | Validate coordinate conventions, body-part offsets, and keyframe transitions deterministically |
+| LLM planning errors | Introduce structured validation and scene-overview inspection before edits |
 
 ## 10. Initial Success Criteria
 
@@ -516,12 +507,12 @@ These are exploratory ideas, not initial development requirements.
 
 ## Current Development Direction
 
-**Immediate priority: Phase 0 — Research and Technical Feasibility.**
+**Immediate priority: Phase 0 — `.miproject` Schema & Official Mine-imator Inspection.**
 
-The selected communication approach is TCP socket / application bridge.
+The selected integration approach is a Python `.miproject` JSON engine with optional Win32 IPC (live reload and viewport capture) targeting unmodified official Mine-imator.
 
-The MCP server will be implemented in Python, and LangGraph will be used for agent orchestration once the deterministic integration is functional.
+The MCP server will be implemented in Python using the official MCP SDK, and LangGraph will be used for agent orchestration once deterministic scene and thumbnail generation is functional.
 
-The initial project scope is restricted to Mine-imator.
+The initial project scope is restricted to official Mine-imator.
 
-The first implementation milestone is a reliable external control layer capable of creating and rendering a basic Minecraft animation without requiring an LLM.
+The first implementation milestone is a reliable Python layer capable of generating a valid `.miproject` thumbnail scene and a short keyframed animation without requiring an LLM.
