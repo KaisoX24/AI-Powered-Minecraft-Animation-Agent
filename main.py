@@ -1,22 +1,25 @@
 import json
-import sys
+from pathlib import Path
+from ai_powered_minecraft_animation_agent.mineimator.project import MineImatorProject
+from ai_powered_minecraft_animation_agent.mineimator.constants import HUMAN_PARTS
+from ai_powered_minecraft_animation_agent.mineimator.assets import AssetCatalog
+proj = MineImatorProject.load(Path(r"C:\Users\achar\Mine-imator\Projects\test\test_copy.miproject"))
+# print(json.dumps(proj.model.templates[0], indent=2))
 
-def show(value,name:str='root',depth:int=0,max_depth:int=6):
-    size = f" ({len(value)})" if isinstance(value, (list, dict)) else ""
-    print("  " * depth + f"{name}: {type(value).__name__}{size}")
-    if depth >= max_depth:
-        return
-    if isinstance(value, dict):
-        for key, child in value.items():
-            show(child, key, depth + 1, max_depth)
-    elif isinstance(value, list) and value:
-        if all(isinstance(item, dict) for item in value):
-            merged = {k: v for item in value for k, v in item.items()}
-            show(merged, f"[{len(value)} items]", depth + 1, max_depth)
-        else:
-            show(value[0], f"[{len(value)} items]", depth + 1, max_depth)
+# char = proj.by_type("char")[0]
+# print(json.dumps(char.model_dump(mode="json"), indent=2))
+# print(json.dumps(proj.get("QGNSEG89R82X2X44").model_dump(mode="json"), indent=2))
+# proj.add_camera("Camera 2")
+# for t in proj.timelines:
+#     if t.parent == "root":
+#         print(t.type, t.model_extra["parent_tree_index"])
+# c = proj.add_character("Alex", state={"type": "wide", "variant": "zombie"}, pos=(20, 10, 0))
+# # print(proj.validate() or "valid", len(proj.timelines))
+# proj.save()
+state = AssetCatalog.parse_state("variant=zombie_villager")
+proj.add_character("Villager", model="zombie_villager", state=state, pos=(30, 10, 0))
+proj.save()
 
-with open(sys.argv[1],encoding='utf-8-sig')as f:
-    show(json.load(f))
-
-    
+# cat = AssetCatalog.from_mineimator_dir(r"C:\Users\achar\Mine-imator")
+# print(cat.require_character("zombie")["name"])
+# cat.require_character("zombi")

@@ -6,8 +6,10 @@ from datetime import datetime
 from pathlib import Path
 import random
 import string
+import copy
 
 from ai_powered_minecraft_animation_agent.mineimator.schema import Project, Timeline
+from ai_powered_minecraft_animation_agent.mineimator.constants import BODYPART_DEFAULTS,HUMAN_PARTS
 
 
 def atomic_write_json(path: Path, data: dict) -> None:
@@ -27,7 +29,7 @@ def atomic_write_json(path: Path, data: dict) -> None:
 
 def new_id()->str:
     alph=string.ascii_uppercase+string.digits
-    return "".join(random.choice(alph,k=16))
+    return "".join(random.choices(alph,k=16))
 
 
 class MineImatorProject:
@@ -103,20 +105,96 @@ class MineImatorProject:
         )
         return matches[-1] if matches else None
 
+    def next_tree_index(self, parent_id: str) -> int:
+        used = [
+            t.model_extra.get("parent_tree_index", -1)
+            for t in self.timelines
+            if t.parent == parent_id
+        ]
+        return max(used, default=-1) + 1
+
     def add_camera(self, name: str = "Camera", pos=(0.0, 0.0, 0.0)) -> Timeline:
         existing = next(iter(self.by_type("camera")), None)
-        if existing is None:
-            raise ValueError("need an existing camera to copy fields from")
-        raw = existing.model_dump(mode="json")
+        if existing is not None:
+            raw = existing.model_dump(mode="json")
+        else:
+            raw = {
+                "type": "camera",
+                "temp": "null",
+                "color_tag": "null",
+                "hide": False,
+                "lock": False,
+                "ghost": False,
+                "depth": 0,
+                "parent": "root",
+                "lock_bend": True,
+                "tree_extend": False,
+                "inherit": {
+                    "position": True, "rotation": True, "scale": True, "alpha": True,
+                    "color": True, "texture": True, "surface": False, "subsurface": True,
+                    "visibility": True, "bend": True, "rot_point": False,
+                    "glow_color": True, "select": False, "pose": False,
+                },
+                "scale_resize": True,
+            }
         raw.update(
             id=new_id(),
             name=name,
             keyframes={},
+            parent_tree_index=self.next_tree_index("root"),
             default_values={"POS_X": pos[0], "POS_Y": pos[1], "POS_Z": pos[2]},
         )
         tl = Timeline.model_validate(raw)
         self.model.timelines.append(tl)
         return tl
+
+    def add_character(self,name:str="",model:str="human",state=None,pos=(0.0, 0.0, 0.0))->Timeline:
+        temp_id=self.add_template(model,state)
+        char_id=new_id()
+
+        char_raw=copy.deepcopy(BODYPART_DEFAULTS)
+        char_raw.update(
+            id=char_id, type="char", name=name, temp=temp_id,
+            parent="root", part_of=None, model_part_name=None,
+            parent_tree_index=self.next_tree_index("root"),
+            tree_extend=True, scale_resize=True, parts=[],
+            default_values={"POS_X": pos[0], "POS_Y": pos[1], "POS_Z": pos[2]},
+        )
+        char_raw["inherit"].update(alpha=False, color=False, texture=False, rot_point=False)
+
+        ids={None:char_id}
+        for part,parent,index in HUMAN_PARTS:
+            ids[part]=new_id()
+            raw=copy.deepcopy(BODYPART_DEFAULTS)
+            raw.update(
+                id=ids[part], temp=temp_id, parent=ids[parent], part_of=char_id,
+                model_part_name=part, parent_tree_index=index,
+            )
+            self.model.timelines.append(Timeline.model_validate(raw))
+            char_raw['parts'].append(ids[part])
+
+        char=Timeline.model_validate(char_raw)
+        self.model.timelines.append(char)
+        return char
+
+    def add_template(self, model: str = "human", state: dict | None = None) -> str:
+        tid = new_id()
+        self.model.templates.append({
+            "id": tid,
+            "type": "char",
+            "name": "",
+            "model_tex": "default",
+            "model_tex_material": "default",
+            "model_tex_normal": "default",
+            "model_use_blend_color": False,
+            "model_blend_color": "#FFFFFF",
+            "model": {
+                "name": model,
+                "state": state or {"type": "wide", "variant": "steve"},
+                "model_version": 1,
+            },
+        })
+        return tid
 
     def save(self, allow_invalid: bool = False) -> Path | None:
         """Validate, back up the existing file, then write atomically."""

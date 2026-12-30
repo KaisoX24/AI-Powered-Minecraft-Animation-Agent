@@ -239,6 +239,45 @@ DEFAULT_PROJECT_SKELETON: dict[str, Any] = {
 }
 
 
+BODYPART_DEFAULTS: dict[str, Any] = {
+    "type": "bodypart",
+    "name": "",
+    "color_tag": "null",
+    "hide": False, "lock": False, "ghost": False,
+    "depth": 0,
+    "default_values": {},
+    "keyframes": {},
+    "lock_bend": True,
+    "tree_extend": False,
+    "inherit": {
+        "position": True, "rotation": True, "scale": True, "alpha": True,
+        "color": True, "texture": True, "surface": True, "subsurface": True,
+        "visibility": True, "bend": False, "rot_point": True,
+        "glow_color": True, "select": False, "pose": False,
+    },
+    "scale_resize": False,
+    "rot_point_custom": False, "rot_point": [0, 0, 0],
+    "backfaces": False, "texture_blur": False, "texture_filtering": False,
+    "shadows": True, "ssao": True, "glow": False, "glow_texture": True,
+    "only_render_glow": False,
+    "glint_mode": 0, "glint_scale": 1, "glint_speed": 1, "glint_strength": 1,
+    "glint_tex": "default",
+    "fog": True, "hq_hiding": False, "lq_hiding": False,
+    "blend_mode": "normal", "alpha_mode": 2,
+}
+
+# (part name, parent part name or None for the char itself, sibling index)
+HUMAN_PARTS: tuple[tuple[str, str | None, int], ...] = (
+    ("body", None, 0),
+    ("right_leg", None, 1),
+    ("left_leg", None, 2),
+    ("head", "body", 0),
+    ("right_arm", "body", 1),
+    ("left_arm", "body", 2),
+    ("hat", "head", 0),
+)
+
+
 def empty_project_dict(
     name: str = "New project",
     width: int = 1280,

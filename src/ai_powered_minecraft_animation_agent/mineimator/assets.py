@@ -49,6 +49,12 @@ class AssetCatalog:
         target = midata_files[-1]
         return cls.from_file(target)
 
+    @staticmethod
+    def parse_state(state:str|None)->dict[str,str]:
+        if not state:
+            return {}
+        return dict(pair.split("=", 1) for pair in state.split(","))
+
     @classmethod
     def from_file(cls, midata_path: str | Path) -> "AssetCatalog":
         """Load asset definitions from a specific .midata JSON file."""
@@ -72,7 +78,14 @@ class AssetCatalog:
             for c in chars
             if q in str(c.get("name", "")).lower()
         ]
-
+    
+    def require_character(self, name: str) -> dict[str, Any]:
+        char = self.get_character(name)
+        if char is None:
+            close = [c["name"] for c in self.list_characters(name[:3])]
+            raise ValueError(f"unknown character '{name}'. Similar: {close or 'none'}")
+        return char
+    
     def get_character(self, name: str) -> dict[str, Any] | None:
         """Return the full character definition for the given character name."""
         for char in self.data.get("characters", []):
