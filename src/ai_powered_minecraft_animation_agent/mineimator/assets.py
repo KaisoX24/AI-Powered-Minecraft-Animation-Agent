@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 from typing import Any
+import zipfile
 
 
 def find_mineimator_dir(explicit_dir: str | Path | None = None) -> Path | None:
@@ -25,6 +26,13 @@ def find_mineimator_dir(explicit_dir: str | Path | None = None) -> Path | None:
         if (candidate / "Data" / "Minecraft").is_dir():
             return candidate
     return None
+
+def flatten_parts(parts: list[dict], parent: str | None = None) -> list[tuple[str, str | None, int]]:
+    out = []
+    for index, part in enumerate(parts):
+        out.append((part["name"], parent, index))
+        out.extend(flatten_parts(part.get("parts", []), part["name"]))
+    return out
 
 
 class AssetCatalog:
@@ -78,6 +86,26 @@ class AssetCatalog:
             for c in chars
             if q in str(c.get("name", "")).lower()
         ]
+
+    def load_model(self, file: str) -> dict[str, Any]:
+        zip_path = self.midata_path.with_suffix(".zip")
+        inner = f"assets/minecraft/models/character/{file}"
+        with zipfile.ZipFile(zip_path) as z:
+            return json.loads(z.read(inner).decode("utf-8-sig"))
+
+    def model_file(self, name: str, state: dict[str, str] | None = None) -> str:
+        char = self.require_character(name)
+        full = {**self.parse_state(char.get("default_state")), **(state or {})}
+        if "file" in char:
+            return char["file"]
+        for key, options in char.get("states", {}).items():
+            for opt in options:
+                if "file" in opt and opt["value"] == full.get(key):
+                    return opt["file"]
+        raise ValueError(f"no model file for '{name}' with state {full}")
+        
+    def get_parts(self, file: str) -> list[tuple[str, str | None, int]]:
+        return flatten_parts(self.load_model(file)["parts"])
     
     def require_character(self, name: str) -> dict[str, Any]:
         char = self.get_character(name)

@@ -148,7 +148,13 @@ class MineImatorProject:
         self.model.timelines.append(tl)
         return tl
 
-    def add_character(self,name:str="",model:str="human",state=None,pos=(0.0, 0.0, 0.0))->Timeline:
+    def add_character(self,name:str="",model:str="human",state=None,pos=(0.0, 0.0, 0.0),catalog=None)->Timeline:
+        parts_table=HUMAN_PARTS
+        if catalog is not None:
+            char_def=catalog.require_character(model)
+            if state is None:
+                state = catalog.parse_state(char_def.get("default_state"))
+            parts_table = catalog.get_parts(catalog.model_file(model, state))
         temp_id=self.add_template(model,state)
         char_id=new_id()
 
@@ -163,7 +169,7 @@ class MineImatorProject:
         char_raw["inherit"].update(alpha=False, color=False, texture=False, rot_point=False)
 
         ids={None:char_id}
-        for part,parent,index in HUMAN_PARTS:
+        for part,parent,index in parts_table:
             ids[part]=new_id()
             raw=copy.deepcopy(BODYPART_DEFAULTS)
             raw.update(
