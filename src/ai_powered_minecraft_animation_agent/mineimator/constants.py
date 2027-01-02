@@ -242,7 +242,6 @@ DEFAULT_PROJECT_SKELETON: dict[str, Any] = {
 BODYPART_DEFAULTS: dict[str, Any] = {
     "type": "bodypart",
     "name": "",
-    "color_tag": "null",
     "hide": False, "lock": False, "ghost": False,
     "depth": 0,
     "default_values": {},

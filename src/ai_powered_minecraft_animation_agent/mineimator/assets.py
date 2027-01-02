@@ -1,13 +1,12 @@
-"""Discovery and lookup of Mine-imator Data/Minecraft/<version>.midata assets."""
-
+"""Discovery and lookup of Mine-imator Data/Minecraft/<version>.midata + .zip assets."""
 from __future__ import annotations
 
 import json
 import os
+import posixpath
+import zipfile
 from pathlib import Path
 from typing import Any
-import zipfile
-
 
 def find_mineimator_dir(explicit_dir: str | Path | None = None) -> Path | None:
     """Locate the Mine-imator installation directory on Windows."""
@@ -27,24 +26,25 @@ def find_mineimator_dir(explicit_dir: str | Path | None = None) -> Path | None:
             return candidate
     return None
 
-def flatten_parts(parts: list[dict], parent: str | None = None) -> list[tuple[str, str | None, int]]:
-    out = []
-    for index, part in enumerate(parts):
-        out.append((part["name"], parent, index))
-        out.extend(flatten_parts(part.get("parts", []), part["name"]))
-    return out
-
+PartTuple = tuple[str, str | None, int]
 
 class AssetCatalog:
-    """Reads Mine-imator's Data/Minecraft/<version>.midata asset definitions."""
+    """Reads Mine-imator's Data/Minecraft/<version>.midata and paired .zip models."""
 
-    def __init__(self, data: dict[str, Any], midata_path: Path | None = None):
+    def __init__(
+        self,
+        data: dict[str, Any],
+        midata_path: Path | None = None,
+        zip_path: Path | None = None,
+    ):
         self.data = data
         self.midata_path = midata_path
+        self.zip_path = zip_path
+        self._model_index: dict[str, str] | None = None
 
     @classmethod
     def from_mineimator_dir(cls, mineimator_dir: str | Path | None = None) -> "AssetCatalog":
-        """Load the newest .midata file from Data/Minecraft inside Mine-imator."""
+        """Load the newest .midata (and paired .zip) from Data/Minecraft inside Mine-imator."""
         root = find_mineimator_dir(mineimator_dir)
         if root is None:
             raise FileNotFoundError(
@@ -58,22 +58,41 @@ class AssetCatalog:
         return cls.from_file(target)
 
     @staticmethod
-    def parse_state(state:str|None)->dict[str,str]:
+    def parse_state(state: str | None) -> dict[str, str]:
         if not state:
             return {}
-        return dict(pair.split("=", 1) for pair in state.split(","))
+        out: dict[str, str] = {}
+        for pair in str(state).split(","):
+            if "=" in pair:
+                k, v = pair.split("=", 1)
+                out[k.strip()] = v.strip()
+        return out
 
     @classmethod
-    def from_file(cls, midata_path: str | Path) -> "AssetCatalog":
-        """Load asset definitions from a specific .midata JSON file."""
+    def from_file(cls, midata_path: str | Path, zip_path: str | Path | None = None) -> "AssetCatalog":
+        """Load asset definitions from a specific .midata JSON file (auto-detecting paired .zip)."""
         p = Path(midata_path)
         data = json.loads(p.read_text(encoding="utf-8"))
-        return cls(data=data, midata_path=p)
+        zp = Path(zip_path) if zip_path is not None else p.with_suffix(".zip")
+        return cls(data=data, midata_path=p, zip_path=zp if zp.exists() else None)
 
     @property
     def minecraft_version(self) -> str:
         """Return the Minecraft version string declared by the .midata file."""
         return str(self.data.get("version", "unknown"))
+
+    def _get_model_index(self) -> dict[str, str]:
+        """Lazily index *.mimodel entries inside the assets zip by basename."""
+        if self._model_index is not None:
+            return self._model_index
+        index: dict[str, str] = {}
+        if self.zip_path is not None and self.zip_path.exists():
+            with zipfile.ZipFile(self.zip_path, "r") as zf:
+                for entry_name in zf.namelist():
+                    if entry_name.endswith(".mimodel"):
+                        index[posixpath.basename(entry_name)] = entry_name
+        self._model_index = index
+        return index
 
     def list_characters(self, query: str | None = None) -> list[dict[str, Any]]:
         """Return character definitions (optionally filtered by substring)."""
@@ -87,39 +106,101 @@ class AssetCatalog:
             if q in str(c.get("name", "")).lower()
         ]
 
-    def load_model(self, file: str) -> dict[str, Any]:
-        zip_path = self.midata_path.with_suffix(".zip")
-        inner = f"assets/minecraft/models/character/{file}"
-        with zipfile.ZipFile(zip_path) as z:
-            return json.loads(z.read(inner).decode("utf-8-sig"))
-
-    def model_file(self, name: str, state: dict[str, str] | None = None) -> str:
-        char = self.require_character(name)
-        full = {**self.parse_state(char.get("default_state")), **(state or {})}
-        if "file" in char:
-            return char["file"]
-        for key, options in char.get("states", {}).items():
-            for opt in options:
-                if "file" in opt and opt["value"] == full.get(key):
-                    return opt["file"]
-        raise ValueError(f"no model file for '{name}' with state {full}")
-        
-    def get_parts(self, file: str) -> list[tuple[str, str | None, int]]:
-        return flatten_parts(self.load_model(file)["parts"])
-    
     def require_character(self, name: str) -> dict[str, Any]:
         char = self.get_character(name)
         if char is None:
             close = [c["name"] for c in self.list_characters(name[:3])]
             raise ValueError(f"unknown character '{name}'. Similar: {close or 'none'}")
         return char
-    
+
     def get_character(self, name: str) -> dict[str, Any] | None:
         """Return the full character definition for the given character name."""
         for char in self.data.get("characters", []):
             if char.get("name") == name:
                 return char
         return None
+
+    def find_model_entry(self, name: str) -> dict[str, Any] | None:
+        """Find a character or special_block entry by name."""
+        for char in self.data.get("characters", []):
+            if char.get("name") == name:
+                return char
+        for sp in self.data.get("special_blocks", []):
+            if sp.get("name") == name:
+                return sp
+        return None
+
+    def resolve_model_file(self, name: str, state: dict[str, str] | None = None) -> str | None:
+        """Resolve the .mimodel filename for a character/special block and state."""
+        entry = self.find_model_entry(name)
+        if entry is None:
+            return None
+        merged = {**self.parse_state(entry.get("default_state")), **(state or {})}
+        model_file: str | None = entry.get("file")
+        for state_name, options in (entry.get("states") or {}).items():
+            if not isinstance(options, list) or not options:
+                continue
+            current = merged.get(state_name)
+            match = next(
+                (opt for opt in options if isinstance(opt, dict) and opt.get("value") == current),
+                None,
+            )
+            if match is None and isinstance(options[0], dict):
+                match = options[0]
+            if match and match.get("file"):
+                model_file = str(match["file"])
+        return model_file
+
+    def get_model_parts(self, name: str, state: dict[str, str] | None = None) -> tuple[PartTuple, ...]:
+        """Extract ordered (part_name, parent_part_name | None, sibling_index) tuples from the .mimodel zip."""
+        model_file = self.resolve_model_file(name, state)
+        if not model_file:
+            raise ValueError(f"Could not resolve .mimodel file for model '{name}'")
+        if self.zip_path is None or not self.zip_path.exists():
+            raise FileNotFoundError(f"Assets zip not found for model '{name}' ({model_file})")
+
+        entry_name = self._get_model_index().get(posixpath.basename(model_file))
+        if entry_name is None:
+            raise FileNotFoundError(f"Model file '{model_file}' not found inside {self.zip_path}")
+
+        with zipfile.ZipFile(self.zip_path, "r") as zf:
+            model_json = json.loads(zf.read(entry_name).decode("utf-8"))
+
+        result: list[PartTuple] = []
+
+        def _walk(parts: list[dict[str, Any]], parent: str | None) -> None:
+            for idx, part in enumerate(parts):
+                if not isinstance(part, dict) or not part.get("name"):
+                    continue
+                part_name = str(part["name"])
+                result.append((part_name, parent, idx))
+                children = part.get("parts") or []
+                if children:
+                    _walk(children, part_name)
+
+        _walk(model_json.get("parts") or [], None)
+        return tuple(result)
+
+    def get_block(self, name: str) -> dict[str, Any] | None:
+        """Return the full block definition for the given block name."""
+        for block in self.data.get("blocks", []):
+            if isinstance(block, dict) and block.get("name") == name:
+                return block
+        return None
+
+    def require_block(self, name: str) -> dict[str, Any]:
+        """Return the block definition or raise ValueError with similar block names."""
+        block = self.get_block(name)
+        if block is None:
+            close = self.list_blocks(name.split("_")[-1], limit=8)
+            raise ValueError(f"unknown block '{name}'. Similar: {close or 'none'}")
+        return block
+
+    def block_state_with_defaults(self, name: str, state: dict[str, str] | None = None) -> dict[str, str]:
+        """Validate block exists and merge its default_state from .midata with caller overrides."""
+        entry = self.require_block(name)
+        defaults = self.parse_state(entry.get("default_state"))
+        return {**defaults, **(state or {})}
 
     def list_blocks(self, query: str | None = None, limit: int = 100) -> list[str]:
         """Return block names from the catalog (optionally filtered by substring)."""
@@ -143,7 +224,7 @@ class AssetCatalog:
 
     def list_items(self, query: str | None = None, limit: int = 100) -> list[str]:
         """Return item texture/asset names."""
-        raw_items = self.data.get("items", [])
+        raw_items = self.data.get("item_textures") or self.data.get("items") or []
         items: list[str] = []
         for item in raw_items:
             if isinstance(item, str):
@@ -154,3 +235,24 @@ class AssetCatalog:
             q = query.lower()
             items = [i for i in items if q in i.lower()]
         return items[:limit]
+
+    def list_biomes(self) -> list[str]:
+        """Return biome and variant names."""
+        out: list[str] = []
+        for biome in self.data.get("biomes", []):
+            if not isinstance(biome, dict):
+                continue
+            if biome.get("name"):
+                out.append(str(biome["name"]))
+            for variant in biome.get("variant", []):
+                if isinstance(variant, dict) and variant.get("name"):
+                    out.append(str(variant["name"]))
+        return out
+
+    def list_particle_templates(self) -> list[str]:
+        """Return built-in particle template names."""
+        return [
+            str(p["name"])
+            for p in self.data.get("particles", [])
+            if isinstance(p, dict) and p.get("name")
+        ]
