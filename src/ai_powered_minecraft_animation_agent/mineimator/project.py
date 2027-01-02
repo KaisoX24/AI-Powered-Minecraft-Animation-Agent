@@ -150,6 +150,56 @@ class MineImatorProject:
     def parts_of(self, char_id: str) -> list[Timeline]:
         return [t for t in self.timelines if t.part_of == char_id]
 
+    # ---- Name-based lookup (used by the MCP layer so LLMs never handle raw IDs) ----
+
+    @staticmethod
+    def name_of(t: Timeline) -> str:
+        return str((t.model_extra or {}).get("name") or "")
+
+    def objects(self) -> list[Timeline]:
+        """All user-facing timelines (everything except body parts)."""
+        return [t for t in self.timelines if t.part_of is None]
+
+    def find_by_name(self, name: str) -> list[Timeline]:
+        return [t for t in self.objects() if self.name_of(t) == name]
+
+    def template_of(self, t: Timeline) -> dict[str, Any] | None:
+        return next((tp for tp in self.model.templates if tp.get("id") == t.temp), None)
+
+    def resolve(self, ref: str) -> Timeline:
+        """Resolve 'Steve' -> object, 'Steve/right_arm' -> body part, or a raw id as fallback."""
+        ref = ref.strip()
+        if "/" in ref:
+            owner_name, part_name = ref.split("/", 1)
+            owner = self.resolve(owner_name)
+            parts = self.parts_of(owner.id)
+            for p in parts:
+                if p.model_part_name == part_name:
+                    return p
+            available = sorted(p.model_part_name for p in parts if p.model_part_name)
+            raise ValueError(f"'{owner_name}' has no part '{part_name}'. Parts: {available}")
+
+        matches = self.find_by_name(ref)
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise ValueError(f"name '{ref}' matches {len(matches)} objects; rename one first")
+        by_id = self.get(ref)
+        if by_id is not None:
+            return by_id
+        names = sorted({self.name_of(t) for t in self.objects() if self.name_of(t)})
+        raise ValueError(f"no object named '{ref}'. Objects: {names}")
+
+    def resolve_parent(self, ref: str | None) -> str:
+        """Resolve a parent reference to a timeline id ('root' when empty)."""
+        if ref in (None, "", "root"):
+            return "root"
+        return self.resolve(ref).id
+
+    def _require_unique_name(self, name: str) -> None:
+        if name and self.find_by_name(name):
+            raise ValueError(f"an object named '{name}' already exists; choose another name")
+
     def validate(self) -> list[str]:
         """Return a list of problems (empty list means the project looks sane)."""
         problems: list[str] = []
@@ -207,6 +257,7 @@ class MineImatorProject:
 
     def add_folder(self, name: str, parent: str = "root") -> Timeline:
         """Add a folder timeline for organizing scene hierarchies."""
+        self._require_unique_name(name)
         raw = {
             "id": new_id(),
             "type": "folder",
@@ -240,6 +291,7 @@ class MineImatorProject:
         parent: str = "root",
         set_main_camera: bool = False,
     ) -> Timeline:
+        self._require_unique_name(name)
         existing = next(iter(self.by_type("camera")), None)
         if existing is not None:
             raw = existing.model_dump(mode="json")
@@ -291,6 +343,7 @@ class MineImatorProject:
         parts: Sequence[PartTuple] | None = None,
     ) -> Timeline:
         """Add a character template and timeline with dynamic .mimodel parts when catalog is provided."""
+        self._require_unique_name(name)
         model_version = 1
         resolved_state = state
         if catalog is not None:
@@ -381,6 +434,7 @@ class MineImatorProject:
         catalog: AssetCatalog | None = None,
     ) -> Timeline:
         """Add a block template and timeline (optionally repeated for floors/walls)."""
+        self._require_unique_name(name)
         merged_state = catalog.block_state_with_defaults(block_name, state) if catalog else (state or {})
         temp_id = new_id()
         self.model.templates.append({
@@ -435,6 +489,7 @@ class MineImatorProject:
         parent: str = "root",
     ) -> Timeline:
         """Add an item template and timeline (can be parented to a character's arm/hand)."""
+        self._require_unique_name(name)
         temp_id = new_id()
         self.model.templates.append({
             "id": temp_id,
@@ -491,6 +546,7 @@ class MineImatorProject:
         """Add a pointlight or spotlight timeline."""
         if light_type not in ("pointlight", "spotlight"):
             raise ValueError(f"Unsupported light_type: {light_type}")
+        self._require_unique_name(name)
         defaults = _transform_values(pos, rot)
         defaults["LIGHT_COLOR"] = color
         defaults["LIGHT_STRENGTH"] = strength
@@ -558,6 +614,17 @@ class MineImatorProject:
         tl.keyframes[frame] = kf
         return kf
 
+    def set_keyframes(self, timeline_id: str, keyframes: Sequence[dict[str, Any]]) -> int:
+        """Set many keyframes at once: [{frame, values, transition?}, ...]. Returns count."""
+        for kf in keyframes:
+            self.set_keyframe(
+                timeline_id,
+                int(kf["frame"]),
+                kf.get("values") or {},
+                transition=kf.get("transition") or "linear",
+            )
+        return len(keyframes)
+
     def delete_keyframe(self, timeline_id: str, frame: int) -> bool:
         """Remove a keyframe at the given frame. Returns True if one was removed."""
         tl = self.get(timeline_id)
@@ -577,6 +644,9 @@ class MineImatorProject:
         tl = self.get(timeline_id)
         if tl is None:
             raise ValueError(f"Timeline not found: {timeline_id}")
+        if tl.part_of is not None:
+            raise ValueError("body parts cannot be renamed")
+        self._require_unique_name(new_name)
         tl.model_extra["name"] = new_name  # type: ignore[index]
         return tl
 

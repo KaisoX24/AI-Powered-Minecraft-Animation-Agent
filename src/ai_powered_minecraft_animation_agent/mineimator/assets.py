@@ -236,6 +236,30 @@ class AssetCatalog:
             items = [i for i in items if q in i.lower()]
         return items[:limit]
 
+    def require_item(self, name: str) -> str:
+        """Return the item name or raise ValueError with similar items (skipped if catalog has no items)."""
+        items = self.list_items(limit=1_000_000)
+        if items and name not in items:
+            close = self.list_items(name.split("_")[-1], limit=8)
+            raise ValueError(f"unknown item '{name}'. Similar: {close or 'none'}")
+        return name
+
+    def describe_character(self, name: str) -> dict[str, Any]:
+        """Return a character's selectable states, default state, and body-part names."""
+        entry = self.require_character(name)
+        states: dict[str, list[str]] = {}
+        for state_name, options in (entry.get("states") or {}).items():
+            if isinstance(options, list):
+                states[state_name] = [
+                    str(o.get("value")) if isinstance(o, dict) else str(o) for o in options
+                ]
+        default_state = self.parse_state(entry.get("default_state"))
+        try:
+            parts = [p[0] for p in self.get_model_parts(name, default_state)]
+        except (ValueError, FileNotFoundError):
+            parts = []
+        return {"name": name, "states": states, "default_state": default_state, "parts": parts}
+
     def list_biomes(self) -> list[str]:
         """Return biome and variant names."""
         out: list[str] = []
